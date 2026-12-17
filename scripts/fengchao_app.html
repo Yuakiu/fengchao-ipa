@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>丰巢取件</title>
+<style>
+  :root { --primary:#ff7a1a; --bg:#f5f6f8; --card:#fff; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:-apple-system,'PingFang SC',sans-serif; background:var(--bg); color:#222; }
+  .page { max-width:520px; margin:0 auto; padding:16px; padding-bottom:40px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:14px; box-shadow:0 1px 4px rgba(0,0,0,.06); }
+  .btn { display:block; width:100%; padding:14px; background:var(--primary); color:#fff;
+         border:none; border-radius:12px; font-size:16px; font-weight:600; text-align:center; cursor:pointer; }
+  .btn:active { opacity:.85; }
+  .btn.gray { background:#e0e0e0; color:#666; }
+  .input { width:100%; padding:13px; border:1px solid #ddd; border-radius:10px; font-size:15px; margin-bottom:12px; }
+  .row { display:flex; gap:10px; }
+  .row .input { flex:1; }
+  .code-btn { white-space:nowrap; padding:13px 14px; border-radius:10px; border:1px solid var(--primary);
+              color:var(--primary); background:#fff; font-size:14px; cursor:pointer; height:46px; }
+  .code-btn[disabled] { color:#999; border-color:#ccc; }
+  h2 { font-size:19px; margin-bottom:14px; }
+  .cabinet { margin-bottom:14px; }
+  .cabinet-head { font-size:15px; font-weight:600; margin-bottom:8px; color:#333; }
+  .cabinet-addr { font-size:12px; color:#999; font-weight:400; margin-left:6px; }
+  .pkg { display:flex; align-items:center; justify-content:space-between; padding:11px 0; border-top:1px solid #f0f0f0; }
+  .pkg .info { flex:1; }
+  .pkg .express { font-size:14px; }
+  .pkg .code { font-size:24px; font-weight:700; color:var(--primary); letter-spacing:3px; margin-top:2px; }
+  .pkg .meta { font-size:12px; color:#999; margin-top:2px; }
+  .open-btn { padding:9px 16px; background:var(--primary); color:#fff; border:none; border-radius:20px; font-size:14px; cursor:pointer; }
+  .topbar { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; background:var(--primary); color:#fff; }
+  .topbar .title { font-size:17px; font-weight:600; }
+  .topbar .logout { font-size:13px; opacity:.9; cursor:pointer; }
+  .empty { text-align:center; color:#999; padding:40px 0; font-size:14px; }
+  .toast { position:fixed; left:50%; bottom:80px; transform:translateX(-50%); background:rgba(0,0,0,.78);
+           color:#fff; padding:10px 18px; border-radius:8px; font-size:14px; display:none; z-index:99; }
+  .status { display:inline-block; font-size:11px; padding:2px 8px; border-radius:10px; margin-left:6px; }
+  .st-ok { background:#e6f7e6; color:#2e7d32; }
+  .st-warn { background:#fff3e0; color:#e65100; }
+</style>
+</head>
+<body>
+<div class="topbar" id="topbar" style="display:none">
+  <span class="title">丰巢取件</span>
+  <span class="logout" onclick="logout()">退出</span>
+</div>
+
+<!-- 登录页 -->
+<div class="page" id="loginPage">
+  <div class="card" style="padding-top:24px">
+    <h2>短信验证码登录</h2>
+    <div class="row">
+      <input class="input" id="phone" type="tel" maxlength="11" placeholder="请输入手机号">
+    </div>
+    <div class="row">
+      <input class="input" id="code" type="tel" maxlength="6" placeholder="验证码">
+      <button class="code-btn" id="sendBtn" onclick="sendSms()">获取验证码</button>
+    </div>
+    <button class="btn" onclick="login()">登录</button>
+  </div>
+</div>
+
+<!-- 取件页 -->
+<div class="page" id="pickPage" style="display:none">
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2 style="margin:0">待取快递</h2>
+      <button class="btn" style="width:auto;padding:8px 16px" onclick="loadPick()">刷新</button>
+    </div>
+  </div>
+  <div id="pickList"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ============ 配置：指向代理服务（解决 CORS）============
+// 本地代理: python3 fengchao_server.py 后填 http://127.0.0.1:8899
+// 若无代理且 API 允许跨域，可填 https://consumer.fcbox.com
+const API = localStorage.getItem('fc_api') || 'http://127.0.0.1:8899';
+
+let countdown = 0, timer = null;
+const token = () => localStorage.getItem('fc_token') || '';
+const $ = id => document.getElementById(id);
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2500);
+}
+
+async function api(method, path, body, json = true) {
+  const headers = { 'Authorization': token() };
+  const opt = { method, headers };
+  if (body !== undefined) {
+    if (json) { headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    else { headers['Content-Type'] = 'application/x-www-form-urlencoded';
+           opt.body = new URLSearchParams(body).toString(); }
+  }
+  const r = await fetch(API + path, opt);
+  // token 续期
+  const newTok = r.headers.get('Authorization');
+  if (newTok) localStorage.setItem('fc_token', newTok);
+  return r.json();
+}
+
+// ============ 登录 ============
+async function sendSms() {
+  const phone = $('phone').value.trim();
+  if (!/^1\d{10}$/.test(phone)) return toast('手机号格式错误');
+  try {
+    const r = await api('POST', '/api/login/sendSms', { mobile: phone }, false);
+    console.log('sendSms:', r);
+    toast(r.msg || '验证码已发送');
+    startCountdown();
+  } catch (e) { toast('发送失败: ' + e.message); }
+}
+
+function startCountdown() {
+  countdown = 60;
+  const b = $('sendBtn'); b.disabled = true;
+  timer = setInterval(() => {
+    b.textContent = countdown + 's';
+    if (--countdown < 0) { clearInterval(timer); b.disabled = false; b.textContent = '获取验证码'; }
+  }, 1000);
+}
+
+async function login() {
+  const phone = $('phone').value.trim();
+  const code = $('code').value.trim();
+  if (!code) return toast('请输入验证码');
+  try {
+    const r = await api('POST', '/api/login/verifySms', { mobile: phone, smsCode: code }, false);
+    console.log('login:', r);
+    const tok = r.data?.fcToken || r.fcToken || r.data?.token;
+    if (tok) { localStorage.setItem('fc_token', tok); enter(); }
+    else toast(r.msg || '登录失败');
+  } catch (e) { toast('登录失败: ' + e.message); }
+}
+
+function enter() {
+  $('loginPage').style.display = 'none';
+  $('pickPage').style.display = 'block';
+  $('topbar').style.display = 'flex';
+  loadPick();
+}
+
+function logout() {
+  localStorage.removeItem('fc_token');
+  $('topbar').style.display = 'none';
+  $('pickPage').style.display = 'none';
+  $('loginPage').style.display = 'block';
+}
+
+// ============ 取件列表 ============
+async function loadPick() {
+  const list = $('pickList');
+  list.innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const r = await api('GET', '/api/post/mobilePick/queryWaitPick');
+    const data = r.data || {};
+    const cabinets = data.cabinets || [];
+    if (!cabinets.length) { list.innerHTML = '<div class="empty">暂无待取快递 🎉</div>'; return; }
+    list.innerHTML = cabinets.map(cb => `
+      <div class="card cabinet">
+        <div class="cabinet-head">柜机 ${cb.cabinetCode}<span class="cabinet-addr">${cb.address || cb.buildingName || ''}</span></div>
+        ${(cb.waitPickExpressList || cb.children || []).map(p => `
+          <div class="pkg">
+            <div class="info">
+              <div class="express">运单 ${p.expressId}</div>
+              <div class="code">${p.pickCode || '••••'}</div>
+              <div class="meta">${p.expressCompany || ''} ${p.pickTm || ''}</div>
+            </div>
+            <button class="open-btn" onclick="openBox('${cb.cabinetCode}','${cb.boxId}','${p.postId}','${p.expressId}')">一键开柜</button>
+          </div>`).join('')}
+      </div>`).join('');
+  } catch (e) { list.innerHTML = `<div class="empty">加载失败: ${e.message}</div>`; }
+}
+
+// ============ 一键开柜 ============
+async function openBox(cabinetCode, boxId, postId, expressId) {
+  const body = {
+    cabinetCode, postId, expressId,
+    childrens: [],
+    cmdkType: 1,
+    pickType: 'HARMONY_ONKEY_PICK_MULTI',
+    mobilePickType: 'APP-HARMONY'
+  };
+  toast('正在开柜…');
+  try {
+    const r = await api('POST', '/api/post/clientGet/openBox', body);
+    const code = r.code;
+    if (code === '030100000') toast('✅ 开柜成功，请取件');
+    else if (code === '200600001') toast('快递已取出');
+    else if (code === '200600005') toast('柜机繁忙，请稍后重试');
+    else toast(r.msg || '开柜失败');
+  } catch (e) { toast('开柜失败: ' + e.message); }
+}
+
+// 启动
+if (token()) enter(); else $('loginPage').style.display = 'block';
+</script>
+</body>
+</html>

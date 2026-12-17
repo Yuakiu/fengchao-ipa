@@ -1,0 +1,14 @@
+# 构建产物
+unpackage/
+dist/
+*.ipa
+*.apk
+*.p12
+*.mobileprovision
+*.mobileprovision.plist
+zsign
+
+# 系统
+.DS_Store
+*.log
+node_modules/
