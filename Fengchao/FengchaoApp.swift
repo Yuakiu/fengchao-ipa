@@ -13,14 +13,14 @@ struct ContentView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(LocalSchemeHandler(), forURLScheme: "app")
         config.userContentController.add(context.coordinator, name: "nativeRequest")
         config.userContentController.add(context.coordinator, name: "nativeScan")
         let webView = WKWebView(frame: .zero, configuration: config)
         context.coordinator.webView = webView
         webView.scrollView.bounces = false
-        if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        }
+        // ES module scripts are blocked under file:// (CORS), serve via custom scheme
+        webView.load(URLRequest(url: URL(string: "app://local/index.html")!))
         return webView
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -146,4 +146,39 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
         session?.stopRunning()
         dismiss(animated: true) { self.completion(value) }
     }
+}
+
+
+final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { task.didFailWithError(URLError(.badURL)); return }
+        var path = url.path
+        if path.isEmpty || path == "/" { path = "/index.html" }
+        let resource = "www" + path
+        guard let fileURL = Bundle.main.url(forResource: resource, withExtension: nil),
+              let data = try? Data(contentsOf: fileURL) else {
+            task.didFailWithError(URLError(.fileDoesNotExist)); return
+        }
+        let mime: String
+        switch (path as NSString).pathExtension.lowercased() {
+        case "html": mime = "text/html"
+        case "js", "mjs": mime = "text/javascript"
+        case "css": mime = "text/css"
+        case "json": mime = "application/json"
+        case "png": mime = "image/png"
+        case "jpg", "jpeg": mime = "image/jpeg"
+        case "svg": mime = "image/svg+xml"
+        case "woff2": mime = "font/woff2"
+        case "woff": mime = "font/woff"
+        case "ttf": mime = "font/ttf"
+        default: mime = "application/octet-stream"
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": mime,
+                                                      "Access-Control-Allow-Origin": "*"])!
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
+    }
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
