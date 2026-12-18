@@ -46,6 +46,9 @@ struct ContentView: UIViewRepresentable {
             request.httpMethod = method
             for (k, v) in header { request.setValue(v, forHTTPHeaderField: k) }
             if method != "GET" {
+                if let raw = data["_raw"] as? String {
+                    request.httpBody = raw.data(using: .utf8)
+                } else if true {
                 let ct = header["Content-Type"] ?? ""
                 if ct.contains("json") {
                     request.httpBody = try? JSONSerialization.data(withJSONObject: data)
@@ -53,6 +56,7 @@ struct ContentView: UIViewRepresentable {
                     let form = data.map { "\($0.key)=\("\($0.value)".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")" }
                         .joined(separator: "&")
                     request.httpBody = form.data(using: .utf8)
+                }
                 }
             }
             URLSession.shared.dataTask(with: request) { [weak self] respData, response, error in
