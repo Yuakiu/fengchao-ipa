@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Decode app icon
-        run: base64 -d AppIcon.b64 > Fengchao/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+        run: base64 -d -i AppIcon.b64 -o Fengchao/Assets.xcassets/AppIcon.appiconset/AppIcon.png
       - name: Build unsigned app
         run: |
           xcodebuild -project Fengchao.xcodeproj -scheme Fengchao -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
